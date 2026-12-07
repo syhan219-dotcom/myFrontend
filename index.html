@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>로그인</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, "Malgun Gothic", sans-serif;
+      color: #192537;
+      background: #eef2f8;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px;
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at 50% 0%, #dde7ff, transparent 65%);
+    }
+
+    main {
+      width: min(100%, 420px);
+      padding: clamp(22px, 6vw, 36px);
+      border: 1px solid #dce3ef;
+      border-radius: 22px;
+      background: #fff;
+      box-shadow: 0 18px 55px #233d6817;
+    }
+
+    h1 { margin: 0 0 24px; font-size: 30px; line-height: 1.2; }
+    form { display: grid; gap: 16px; }
+    .field { display: grid; gap: 7px; }
+    label { font-size: 14px; font-weight: 650; }
+
+    input, button { font: inherit; }
+
+    input {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1px solid #b8c3d4;
+      border-radius: 9px;
+      color: inherit;
+      background: #fbfcff;
+    }
+
+    :is(input, button):focus-visible {
+      outline: 3px solid #2450c5;
+      outline-offset: 2px;
+    }
+
+    input[aria-invalid="true"] { border-color: #a02e38; }
+
+    button {
+      min-height: 44px;
+      padding: 9px 12px;
+      border: 0;
+      border-radius: 9px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .68; cursor: wait; }
+    .primary { margin-top: 2px; background: #2450c5; color: #fff; }
+    .primary:hover:not(:disabled) { background: #1b3d9c; }
+    .secondary { background: #ecf1fc; color: #274484; font-size: 13px; }
+    .secondary:hover:not(:disabled) { background: #e0e8f9; }
+
+    .feedback { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    .feedback:not(:empty) { padding: 9px 12px; border-radius: 8px; background: #edf2fc; }
+    .feedback[data-tone="error"], .server-status[data-tone="error"] { color: #9a2630; }
+    .feedback[data-tone="success"], .server-status[data-tone="success"] { color: #176341; }
+    .feedback[data-tone="error"]:not(:empty) { background: #fff0f0; }
+    .feedback[data-tone="success"]:not(:empty) { background: #eaf7ee; }
+    .feedback:empty { margin-top: -16px; }
+
+    .server {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 22px;
+      padding-top: 15px;
+      border-top: 1px solid #e3e9f2;
+    }
+
+    .server-status { margin: 0; font-size: 13px; color: #47566c; }
+  </style>
+</head>
+<body>
+  <main aria-labelledby="title">
+    <h1 id="title">로그인</h1>
+
+    <form id="login-form" method="post">
+      <div class="field">
+        <label for="userid">사용자 아이디</label>
+        <input id="userid" name="userid" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </div>
+
+      <div class="field">
+        <label for="password">비밀번호</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+
+      <button class="primary" id="login-button" type="submit" disabled>로그인</button>
+      <p class="feedback" id="login-feedback" role="status" aria-atomic="true"></p>
+    </form>
+
+    <div class="server">
+      <p class="server-status" id="server-status" role="status" aria-atomic="true">서버 상태 확인 전</p>
+      <button class="secondary" id="health-button" type="button" disabled>서버 상태 확인</button>
+    </div>
+
+    <noscript><p>로그인하려면 브라우저에서 JavaScript를 활성화해 주세요.</p></noscript>
+  </main>
+
+  <script>
+    const API_URL = 'https://mybackend-tm3c.onrender.com';
+    const form = document.querySelector('#login-form');
+    const userid = document.querySelector('#userid');
+    const password = document.querySelector('#password');
+    const loginButton = document.querySelector('#login-button');
+    const feedback = document.querySelector('#login-feedback');
+    const healthButton = document.querySelector('#health-button');
+    const serverStatus = document.querySelector('#server-status');
+
+    function showMessage(element, message, tone = '') {
+      element.dataset.tone = tone;
+      element.textContent = message;
+    }
+
+    function clearFieldErrors() {
+      for (const field of [userid, password]) {
+        field.removeAttribute('aria-invalid');
+        field.removeAttribute('aria-describedby');
+      }
+    }
+
+    async function request(path, options = {}) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 60_000);
+
+      try {
+        const response = await fetch(`${API_URL}${path}`, {
+          ...options,
+          signal: controller.signal,
+          credentials: 'omit',
+          cache: 'no-store'
+        });
+        const data = response.headers.get('content-type')?.includes('application/json')
+          ? await response.json()
+          : null;
+
+        return { response, data };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    function connectionMessage(error) {
+      return error.name === 'AbortError'
+        ? '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.'
+        : '서버 응답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    }
+
+    form.addEventListener('input', () => {
+      clearFieldErrors();
+      showMessage(feedback, '');
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (loginButton.disabled) return;
+
+      const body = JSON.stringify({ userid: userid.value, password: password.value });
+      clearFieldErrors();
+      loginButton.disabled = true;
+      userid.readOnly = true;
+      password.readOnly = true;
+      loginButton.textContent = '로그인 중…';
+      showMessage(feedback, '서버 응답을 기다리는 중입니다.');
+
+      try {
+        const { response, data } = await request('/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body
+        });
+
+        if (response.ok && typeof data?.message === 'string') {
+          password.value = '';
+          showMessage(feedback, data.message, 'success');
+        } else if (response.status === 401) {
+          const detail = typeof data?.detail === 'string' ? data.detail : '';
+          const invalidField = {
+            '사용자 아이디가 틀렸습니다': userid,
+            '비밀번호가 틀렸습니다': password
+          };
+          const field = Object.hasOwn(invalidField, detail) ? invalidField[detail] : null;
+          if (field) {
+            field.setAttribute('aria-invalid', 'true');
+            field.setAttribute('aria-describedby', 'login-feedback');
+          }
+          showMessage(feedback, detail || '아이디와 비밀번호를 확인해 주세요.', 'error');
+        } else if (response.status === 422) {
+          showMessage(feedback, '아이디와 비밀번호 입력값을 확인해 주세요.', 'error');
+        } else {
+          showMessage(feedback, '로그인을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+        }
+      } catch (error) {
+        showMessage(feedback, connectionMessage(error), 'error');
+      } finally {
+        loginButton.disabled = false;
+        userid.readOnly = false;
+        password.readOnly = false;
+        loginButton.textContent = '로그인';
+      }
+    });
+
+    healthButton.addEventListener('click', async () => {
+      if (healthButton.disabled) return;
+      healthButton.disabled = true;
+      showMessage(serverStatus, '서버 상태 확인 중…');
+
+      try {
+        const { response, data } = await request('/health');
+        if (response.ok && data?.status === 'ok') {
+          showMessage(serverStatus, '서버 응답 정상', 'success');
+        } else {
+          showMessage(serverStatus, '서버 상태 확인 실패', 'error');
+        }
+      } catch (error) {
+        const message = error.name === 'AbortError' ? '서버 응답 시간 초과' : '서버에 연결할 수 없음';
+        showMessage(serverStatus, message, 'error');
+      } finally {
+        healthButton.disabled = false;
+      }
+    });
+
+    loginButton.disabled = false;
+    healthButton.disabled = false;
+  </script>
+</body>
+</html>
